@@ -157,6 +157,7 @@ void Factorization<Field>::PrepareSolveAccumulationCache() const {
 template <class Field>
 void Factorization<Field>::Solve(
     BlasMatrixView<Field>* right_hand_sides, Int block_size, bool already_permuted) const {
+  RequireNumericStorage();
   if (block_size != lower_factor_->IndexBlockSize())
     throw std::runtime_error("Solve kernel block size must match index block size");
   if (solve_profile_.enabled) ++solve_profile_.solve;

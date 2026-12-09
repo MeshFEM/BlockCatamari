@@ -10,11 +10,13 @@
 
 #include "catamari/sparse_ldl/supernodal/diagonal_factor.hpp"
 
+#include "catamari/sparse_ldl/supernodal/checked_sizes.hpp"
+
 namespace catamari {
 namespace supernodal_ldl {
 
 template <class Field>
-DiagonalFactor<Field>::DiagonalFactor(const Buffer<Int>& supernode_sizes, BlasMatrixView<Field> storage) {
+DiagonalFactor<Field>::DiagonalFactor(const Buffer<Int>& supernode_sizes, BlasMatrixView<Field> storage, bool allocate_owned_values) {
   const Int num_supernodes = supernode_sizes.Size();
 
   blocks.Resize(num_supernodes);
@@ -27,10 +29,10 @@ DiagonalFactor<Field>::DiagonalFactor(const Buffer<Int>& supernode_sizes, BlasMa
     blocks[supernode].leading_dim = supernode_size;
     blocks[supernode].data = storage.Data() ? storage.Data() + num_diagonal_entries : nullptr;
 
-    num_diagonal_entries += supernode_size * supernode_size;
+    num_diagonal_entries = CheckedSizeSum(num_diagonal_entries, CheckedSizeProduct(supernode_size, supernode_size, "factor block storage"), "factor storage");
   }
 
-  if (storage.Data() == nullptr) {
+  if (storage.Data() == nullptr && allocate_owned_values) {
     // Legacy mode: allocate owned storage before forming any block pointers.
     values_.Resize(num_diagonal_entries);
     Int offset = 0;

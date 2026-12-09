@@ -10,13 +10,15 @@
 
 #include "catamari/sparse_ldl/supernodal/lower_factor.hpp"
 
+#include "catamari/sparse_ldl/supernodal/checked_sizes.hpp"
+
 namespace catamari {
 namespace supernodal_ldl {
 
 template <class Field>
 LowerFactor<Field>::LowerFactor(const Buffer<Int>& supernode_sizes,
                                 const Buffer<Int>& supernode_degrees,
-                                BlasMatrixView<Field> storage, Int index_block_size)
+                                BlasMatrixView<Field> storage, Int index_block_size, bool allocate_owned_values)
     : index_block_size_(index_block_size) {
   if (index_block_size < 1) throw std::invalid_argument("Invalid index block size");
   const Int num_supernodes = supernode_sizes.Size();
@@ -38,11 +40,11 @@ LowerFactor<Field>::LowerFactor(const Buffer<Int>& supernode_sizes,
 
     if (degree % index_block_size || supernode_size % index_block_size)
       throw std::invalid_argument("Incomplete index block");
-    degree_sum += degree / index_block_size;
-    num_entries += degree * supernode_size;
+    degree_sum = CheckedSizeSum(degree_sum, degree / index_block_size, "structure indices");
+    num_entries = CheckedSizeSum(num_entries, CheckedSizeProduct(degree, supernode_size, "factor block storage"), "factor storage");
   }
 
-  if (storage.Data() == nullptr) {
+  if (storage.Data() == nullptr && allocate_owned_values) {
     // Legacy mode: allocate owned storage before forming any block pointers.
     values_.Resize(num_entries);
     Int offset = 0;

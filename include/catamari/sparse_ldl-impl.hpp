@@ -33,7 +33,7 @@ template <class Field>
 template <class Index>
 void SparseLDL<Field>::AnalyzePattern(
     const SparsePatternView<Index>& matrix, const SymmetricOrdering& ordering,
-    const SparseLDLControl<Field>& control, Buffer<Field>* deferred_factor_values) {
+    const SparseLDLControl<Field>& control, Buffer<Field>* deferred_factor_values, bool structure_only) {
   BENCHMARK_SCOPED_TIMER_SECTION timer("SparseLDL.Factor");
   if (control.equilibrate || control.supernodal_strategy != kSupernodalFactorization)
     throw std::invalid_argument("Pattern analysis requires unequilibrated supernodal factorization");
@@ -52,14 +52,14 @@ void SparseLDL<Field>::AnalyzePattern(
   supernodal_factorization = std::make_unique<supernodal_ldl::Factorization<Field>>();
   supernodal_factorization->factor_values_.data = std::move(factor_values);
   supernodal_factorization->AnalyzePattern(matrix, ordering, control.supernodal_control,
-                                         &elimination_workspace);
+                                         &elimination_workspace, structure_only);
 }
 
 template <class Field>
 template <class Index>
 void SparseLDL<Field>::AnalyzePattern(
     const SparsePatternView<Index>& matrix, const SparseLDLControl<Field>& control,
-    Buffer<Field>* deferred_factor_values) {
+    Buffer<Field>* deferred_factor_values, bool structure_only) {
   BENCHMARK_SCOPED_TIMER_SECTION timer("SparseLDL.Factor (no ordering)");
   if (control.equilibrate || control.supernodal_strategy != kSupernodalFactorization)
     throw std::invalid_argument("Pattern analysis requires unequilibrated supernodal factorization");
@@ -79,7 +79,7 @@ void SparseLDL<Field>::AnalyzePattern(
     graph.PermutedSupernodeSizes(ordering.inverse_permutation, &ordering.supernode_sizes);
     OffsetScan(ordering.supernode_sizes, &ordering.supernode_offsets);
   }
-  AnalyzePattern(matrix, ordering, control, deferred_factor_values);
+  AnalyzePattern(matrix, ordering, control, deferred_factor_values, structure_only);
 }
 
 template <class Field>

@@ -65,7 +65,8 @@ class LowerFactor {
 
   LowerFactor(const Buffer<Int>& supernode_sizes,
               const Buffer<Int>& supernode_degrees,
-              BlasMatrixView<Field> storage, Int index_block_size = 1);
+              BlasMatrixView<Field> storage, Int index_block_size = 1,
+              bool allocate_owned_values = true);
 
   // Legacy constructor (noninterleaved lower/diagonal factor storage).
   LowerFactor(const Buffer<Int>& supernode_sizes,

@@ -166,22 +166,22 @@ void Factorization<Field>::FormSupernodes(
 
 template <class Field>
 void Factorization<Field>::m_allocateFactors(const Buffer<Int> &supernode_degrees, Int index_block_size) {
-    // Count sizes of the lower and diagonal parts of the factor.
-    Int diagSize = 0, lowerSize = 0;
+    const auto sizes = CheckedFactorStorageSizes(ordering_.supernode_sizes, supernode_degrees,
+        1, control_.algorithm != kLeftLookingLDL);
+    const Int diagSize = sizes.diagonal, lowerSize = sizes.lower;
     const Int num_supernodes = supernode_degrees.Size();
-    nnz_ = 0;
-    for (Int supernode = 0; supernode < num_supernodes; ++supernode) {
-        const Int degree = supernode_degrees[supernode];
-        const Int supernode_size = ordering_.supernode_sizes[supernode];
-         diagSize += supernode_size * supernode_size;
-        lowerSize += supernode_size * degree;
-
-        nnz_ += (supernode_size * (supernode_size + 1)) / 2 // Entries in the lower triangle of the diagonal block
-               + supernode_size * degree; // entries in the lower block
+    nnz_ = sizes.nonzeros;
+    factor_storage_size_ = sizes.total();
+    if (structure_only_) {
+        factor_values_.data.Clear();
+        factor_values_.Resize(0, 0);
+        diagonal_factor_ = std::make_unique<DiagonalFactor<Field>>(
+            ordering_.supernode_sizes, BlasMatrixView<Field>(), false);
+        lower_factor_ = std::make_unique<LowerFactor<Field>>(
+            ordering_.supernode_sizes, supernode_degrees, BlasMatrixView<Field>(), index_block_size, false);
+        return;
     }
-
-    // Allocate a single buffer holding both parts of the factor.
-    const Int num_values = diagSize + lowerSize;
+    const Int num_values = factor_storage_size_;
     auto &data = factor_values_.data;
     // Add 12.5% headroom when growing a recycled allocation. Keep first-time
     // allocations exact, including those of temporary block factors.
@@ -219,6 +219,8 @@ void Factorization<Field>::InitializeFactors(
                   "Invalid supernode degrees size.");
 
   if (control_.legacy) { // Original, noninterleaved diagonal/lower block storage
+    factor_storage_size_ = CheckedFactorStorageSizes(ordering_.supernode_sizes, supernode_degrees,
+        1, control_.algorithm != kLeftLookingLDL).total();
     diagonal_factor_ = std::make_unique<DiagonalFactor<Field>>(ordering_.supernode_sizes                   );
     lower_factor_    = std::make_unique<   LowerFactor<Field>>(ordering_.supernode_sizes, supernode_degrees);
   }
@@ -261,16 +263,16 @@ void Factorization<Field>::InitializeFactors(
 
         // Handle the space for the diagonal block update.
         workspace_size =
-            std::max(workspace_size, intersect_size * intersect_size);
+            std::max(workspace_size, CheckedSizeProduct(intersect_size, intersect_size, "left-looking workspace"));
 
         // Handle the space for the lower update.
         workspace_size =
-            std::max(workspace_size, intersect_size * degree_remaining);
+            std::max(workspace_size, CheckedSizeProduct(intersect_size, degree_remaining, "left-looking workspace"));
 
         if (control_.factorization_type != kCholeskyFactorization) {
           // Increment the maximum scaled transpose size if necessary.
           scaled_transpose_size =
-              std::max(scaled_transpose_size, supernode_size * intersect_size);
+              std::max(scaled_transpose_size, CheckedSizeProduct(supernode_size, intersect_size, "left-looking workspace"));
         }
       }
     }
@@ -378,7 +380,9 @@ template <class Field>
 template <class Matrix>
 void Factorization<Field>::InitializeSymbolic(
     const Matrix& matrix, const SymmetricOrdering& manual_ordering,
-    const Control<Field>& control, scalar_ldl::EliminationForestWorkspace* workspace) {
+    const Control<Field>& control, scalar_ldl::EliminationForestWorkspace* workspace,
+    bool structure_only) {
+  structure_only_ = structure_only;
   control_ = control;
   ordering_ = manual_ordering;
 
@@ -439,6 +443,7 @@ SparseLDLResult<Field> Factorization<Field>::Factor(
 template <class Field>
 SparseLDLResult<Field> Factorization<Field>::RefactorWithFixedSparsityPattern(
     const CoordinateMatrix<Field>& matrix) {
+  RequireNumericStorage();
 #ifdef CATAMARI_ENABLE_TIMERS
   profile.Reset();
 #endif  // ifdef CATAMARI_ENABLE_TIMERS

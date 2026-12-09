@@ -202,25 +202,29 @@ inline MergableStatus MergableSupernode(
     Int child_size, Int child_degree, Int parent_size, Int parent_degree,
     Int num_child_zeros, Int num_parent_zeros,
     const SupernodalRelaxationControl& control) {
-  MergableStatus status;
+  MergableStatus status{};
 
   // Since the child structure is contained in the union of the parent structure
   // and parent supernode, we know how many rows of explicit zeros will be
   // introduced underneath the diagonal block of the child supernode via the
   // merger.
-  const Int num_old_zeros = num_child_zeros + num_parent_zeros;
-  const Int num_new_zeros = (parent_size + parent_degree - child_degree) * child_size;
+  const UInt num_old_zeros = UInt(num_child_zeros) + UInt(num_parent_zeros);
+  const UInt zero_rows = UInt(parent_size) + UInt(parent_degree) - UInt(child_degree);
+  const UInt max_count = std::numeric_limits<Int>::max();
+  // Reject a tentative merge if its exact zero count cannot be represented.
+  // Unsigned sums fit even for 64-bit Int; test the product before multiplying.
+  if (num_old_zeros > max_count ||
+      (zero_rows && UInt(child_size) > (max_count - num_old_zeros) / zero_rows)) return status;
+  const Int num_new_zeros = zero_rows * UInt(child_size);
+  const Int num_zeros = num_old_zeros + UInt(num_new_zeros);
+  status.num_merged_zeros = num_zeros;
   if (num_new_zeros == 0) {
     status.mergable = true;
-    status.num_merged_zeros = num_old_zeros;
     return status;
   }
 
-  const Int num_zeros = num_new_zeros + num_old_zeros;
-  status.num_merged_zeros = num_zeros;
-
-  const Int combined_size = child_size + parent_size;
-  const Int num_expanded_entries =
+  const long double combined_size = static_cast<long double>(child_size) + parent_size;
+  const long double num_expanded_entries =
       (combined_size * (combined_size + 1)) / 2 + parent_degree * combined_size;
   CATAMARI_ASSERT(
       num_expanded_entries > num_zeros,
@@ -233,19 +237,19 @@ inline MergableStatus MergableSupernode(
   // In contrast, each of the `num_zeros` entries are below the diagonal
   // and correspond to complete blocks.
   const Int bs = control.block_size;
-  Int combined_size_scalar = combined_size;
-  Int num_zeros_scalar = num_zeros;
-  Int num_expanded_entries_scalar = num_expanded_entries;
+  long double combined_size_scalar = combined_size;
+  long double num_zeros_scalar = num_zeros;
+  long double num_expanded_entries_scalar = num_expanded_entries;
 
   if (bs > 1) {
     combined_size_scalar = bs * combined_size;
     num_expanded_entries_scalar = (combined_size_scalar * (combined_size_scalar + 1)) / 2
-                                + (bs * parent_degree) * combined_size_scalar;
-    num_zeros_scalar = (bs * bs) * num_zeros;
+                                + (static_cast<long double>(bs) * parent_degree) * combined_size_scalar;
+    num_zeros_scalar = (static_cast<long double>(bs) * bs) * num_zeros;
   }
 
   for (const std::pair<Int, float>& cutoff : control.cutoff_pairs) {
-    const Int num_zeros_cutoff = num_expanded_entries_scalar * cutoff.second;
+    const long double num_zeros_cutoff = num_expanded_entries_scalar * cutoff.second;
     if (cutoff.first >= combined_size_scalar && num_zeros_cutoff >= num_zeros_scalar) {
       status.mergable = true;
       return status;
@@ -764,10 +768,10 @@ void ParallelFillStructureIndices(const Matrix& matrix,
 }
 
 template <class Field>
-Int IntraNodeWorkEstimate(Int supernode, const LowerFactor<Field>& lower_factor) {
+double IntraNodeWorkEstimate(Int supernode, const LowerFactor<Field>& lower_factor) {
   const ConstBlasMatrixView<Field> &lower_block = lower_factor.blocks[supernode].ToConst();
-  const Int s = lower_block.width;  // supernode size
-  const Int d = lower_block.height; // degree
+  const double s = lower_block.width;  // supernode size
+  const double d = lower_block.height; // degree
   return s * s * s / 3.  // Factor diagonal block: s^3 / 3
        + s * s * d       // Solve against diagonal block: s^2 d
        + d * d * s;      // Schur complement update outer products: d^2 s

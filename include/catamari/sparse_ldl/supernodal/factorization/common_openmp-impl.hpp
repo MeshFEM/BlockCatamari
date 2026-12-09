@@ -153,16 +153,16 @@ void Factorization<Field>::OpenMPInitializeFactors(
 
         // Handle the space for the diagonal block update.
         workspace_size =
-            std::max(workspace_size, intersect_size * intersect_size);
+            std::max(workspace_size, CheckedSizeProduct(intersect_size, intersect_size, "left-looking workspace"));
 
         // Handle the space for the lower update.
         workspace_size =
-            std::max(workspace_size, intersect_size * degree_remaining);
+            std::max(workspace_size, CheckedSizeProduct(intersect_size, degree_remaining, "left-looking workspace"));
 
         if (control_.factorization_type != kCholeskyFactorization) {
           // Increment the maximum scaled transpose size if necessary.
           scaled_transpose_size =
-              std::max(scaled_transpose_size, supernode_size * intersect_size);
+              std::max(scaled_transpose_size, CheckedSizeProduct(supernode_size, intersect_size, "left-looking workspace"));
         }
       }
     }

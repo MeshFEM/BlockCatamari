@@ -162,15 +162,18 @@ class SparseLDL {
   // Value-free symbolic analysis. Requires the supernodal backend and a full
   // symmetric pattern; equilibration requires values and is not supported.
   // As in Factor, deferred_factor_values optionally receives the old value buffer.
+  // structure_only omits numerical storage; expand to scalar before numerical use.
   template <class Index>
   void AnalyzePattern(const SparsePatternView<Index>& matrix,
                       const SymmetricOrdering& ordering,
                       const SparseLDLControl<Field>& control,
-                      Buffer<Field>* deferred_factor_values = nullptr);
+                      Buffer<Field>* deferred_factor_values = nullptr,
+                      bool structure_only = false);
   template <class Index>
   void AnalyzePattern(const SparsePatternView<Index>& matrix,
                       const SparseLDLControl<Field>& control,
-                      Buffer<Field>* deferred_factor_values = nullptr);
+                      Buffer<Field>* deferred_factor_values = nullptr,
+                      bool structure_only = false);
 
   // Performs the factorization using an automatically determined ordering.
   // Normally reuse the previous supernodal value buffer immediately. If supplied,

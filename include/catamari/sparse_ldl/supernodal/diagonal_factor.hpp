@@ -24,7 +24,7 @@ class DiagonalFactor {
   // Representations of the diagonal blocks of the factorization.
   Buffer<BlasMatrixView<Field>> blocks;
 
-  DiagonalFactor(const Buffer<Int>& supernode_sizes, BlasMatrixView<Field> storage);
+  DiagonalFactor(const Buffer<Int>& supernode_sizes, BlasMatrixView<Field> storage, bool allocate_owned_values = true);
 
   // Legacy constructor (noninterleaved lower/diagonal factor storage).
   DiagonalFactor(const Buffer<Int>& supernode_sizes)

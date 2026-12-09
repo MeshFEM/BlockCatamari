@@ -27,6 +27,7 @@
 #include <mimalloc.h>
 #endif
 #include <limits>
+#include "catamari/sparse_ldl/supernodal/checked_sizes.hpp"
 #include <memory>
 
 namespace catamari {
@@ -36,7 +37,7 @@ namespace supernodal_ldl {
 // vector rather than a square matrix.
 template<class Field, bool VectorOnly = false>
 struct SchurComplementStorage {
-    static constexpr Int size_for_degree(Int degree) { return VectorOnly ? degree : (degree * degree); }
+    static Int size_for_degree(Int degree) { return VectorOnly ? degree : CheckedSizeProduct(degree, degree, "Schur complement storage"); }
 
     // Calculate the total storage needed to evaluate the Schur complement block of
     // `supernode`'s frontal matrix.
@@ -53,11 +54,11 @@ struct SchurComplementStorage {
         // into the parent immediately after computing it. This avoids the need to store
         // the Schur complements of all children on the stack. However, this is not optimal
         // as it can force storage of Schur complements at multiple levels of the tree.
-        Int maxStorage = storageNeeded(af.children[child_beg], af, lf) + this_sc_size; // TODO: we can reduce this to `max(storageNeeded(child_beg), this_sc_size)` by expanding the first child "in place"
+        Int maxStorage = CheckedSizeSum(storageNeeded(af.children[child_beg], af, lf), this_sc_size, "Schur stack storage"); // TODO: we can reduce this to `max(storageNeeded(child_beg), this_sc_size)` by expanding the first child "in place"
 
         for (Int child_index = child_beg + 1; child_index < child_end; ++child_index) {
             const Int child = af.children[child_index];
-            maxStorage = std::max(maxStorage, storageNeeded(child, af, lf) + this_sc_size);
+            maxStorage = std::max(maxStorage, CheckedSizeSum(storageNeeded(child, af, lf), this_sc_size, "Schur stack storage"));
         }
 
         return maxStorage;
@@ -80,7 +81,7 @@ struct SchurComplementStorage {
 
         for (Int child_index = child_beg + 1; child_index < child_end; ++child_index) {
             const Int child = af.children[child_index];
-            maxStorage = std::max(maxStorage, storageNeededExpandInPlace(child, af, lf) + this_sc_size);
+            maxStorage = std::max(maxStorage, CheckedSizeSum(storageNeededExpandInPlace(child, af, lf), this_sc_size, "Schur stack storage"));
         }
 
         return maxStorage;
@@ -101,7 +102,7 @@ struct SchurComplementStorage {
             for (Int child_index = child_beg + 1; child_index < child_end; ++child_index) {
                 if (child_index == first_child) continue;
                 const Int child = af.children[child_index];
-                maxStorage = std::max(maxStorage, storageNeededExpandInPlaceOptimal(child, af, lf) + this_sc_size);
+                maxStorage = std::max(maxStorage, CheckedSizeSum(storageNeededExpandInPlaceOptimal(child, af, lf), this_sc_size, "Schur stack storage"));
             }
             best = std::min(best, maxStorage);
         }
@@ -126,7 +127,7 @@ struct SchurComplementStorage {
     BlasMatrixView<Field> push(Int n) {
         Int added_size = size_for_degree(n);
 
-        if (size() + added_size > capacity()) throw std::runtime_error("Ran out of stack space attempting push " + std::to_string(n * n) + " at size " + std::to_string(size()) + "/" + std::to_string(capacity()));
+        if (added_size > capacity() - size()) throw std::runtime_error("Ran out of stack space attempting push " + std::to_string(added_size) + " at size " + std::to_string(size()) + "/" + std::to_string(capacity()));
         BlasMatrixView<Field> result;
         result.height = result.leading_dim = n;
         result.width = VectorOnly ? 1 : result.height;
@@ -159,11 +160,16 @@ struct SchurComplementStorage {
 
 private:
     // Storage management
+    static size_t allocation_bytes(Int s) {
+        if (s < 0 || static_cast<size_t>(s) > std::numeric_limits<size_t>::max() / sizeof(Field))
+            throw std::overflow_error("Catamari: Schur allocation byte count overflow");
+        return static_cast<size_t>(s) * sizeof(Field);
+    }
 #if SC_USE_MIMALLOC
-    void m_reallocate(Int s) { m_deallocate(); m_storage = (Field *) mi_malloc(s * sizeof(Field)); m_capacity = s; }
+    void m_reallocate(Int s) { m_deallocate(); m_storage = (Field *) mi_malloc(allocation_bytes(s)); if (s && !m_storage) throw std::bad_alloc(); m_capacity = s; }
     void m_deallocate() { if (m_storage != nullptr) mi_free(m_storage); m_storage = nullptr; m_capacity = 0; }
 #else
-    void m_reallocate(Int s) { m_deallocate(); m_storage = (Field *) malloc(s * sizeof(Field)); m_capacity = s; }
+    void m_reallocate(Int s) { m_deallocate(); m_storage = (Field *) malloc(allocation_bytes(s)); if (s && !m_storage) throw std::bad_alloc(); m_capacity = s; }
     void m_deallocate() { if (m_storage != nullptr) ::free(m_storage); m_storage = nullptr; m_capacity = 0; }
 #endif
 

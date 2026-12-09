@@ -10,6 +10,7 @@
 
 #include "catamari/blas_matrix.hpp"
 #include "catamari/buffer.hpp"
+#include "catamari/sparse_ldl/supernodal/checked_sizes.hpp"
 #include "catamari/sparse_ldl/supernodal/diagonal_factor.hpp"
 #include "catamari/sparse_ldl/supernodal/lower_factor.hpp"
 #include "catamari/sparse_ldl/supernodal/supernode_utils.hpp"
@@ -371,9 +372,12 @@ class Factorization {
   template <class Matrix>
   void AnalyzePattern(const Matrix& matrix, const SymmetricOrdering& ordering,
                       const Control<Field>& control,
-                      scalar_ldl::EliminationForestWorkspace* workspace = nullptr) {
+                      scalar_ldl::EliminationForestWorkspace* workspace = nullptr,
+                      bool structure_only = false) {
     BENCHMARK_SCOPED_TIMER_SECTION timer("supernodal_ldl.Factorization.Factor");
-    InitializeSymbolic(matrix, ordering, control, workspace);
+    if (structure_only && control.legacy)
+      throw std::invalid_argument("Structure-only analysis requires non-legacy storage");
+    InitializeSymbolic(matrix, ordering, control, workspace, structure_only);
   }
 
   // Factors the given matrix using the prescribed permutation.
@@ -396,6 +400,7 @@ class Factorization {
       const CoordinateMatrix<Field>& matrix, const Control<Field>& control);
 
   SparseLDLResult<Field> RefactorWithFixedSparsityPattern(const ConversionPlan &cplan, Int blockSize, const Field *Ax, Field sigma = 0, const Field *Bx = nullptr) {
+      RequireNumericStorage();
       if (blockSize != lower_factor_->IndexBlockSize())
           throw std::runtime_error("Numerical kernel block size must match index block size");
       CoordinateMatrix<Field> dummy;
@@ -700,6 +705,7 @@ class Factorization {
     result->control_                            = control_;
     result->ordering_                           = ordering_;
     result->supernode_member_to_index_          = supernode_member_to_index_;
+    result->factor_storage_size_                = factor_storage_size_;
     result->max_degree_                         = max_degree_;
     result->max_lower_block_size_               = max_lower_block_size_;
     result->left_looking_workspace_size_        = left_looking_workspace_size_;
@@ -724,10 +730,30 @@ class Factorization {
     return result;
   }
 
+  // Dense storage scales by block_size squared. The scalar row count bounds
+  // the expanded permutation entries, supernode offsets and row indices.
+  void CheckScalarExpansionSize(Int block_size) const {
+      if (block_size < 1 || !lower_factor_ || lower_factor_->IndexBlockSize() != 1)
+          throw std::invalid_argument("Expected unscaled symbolic block structure");
+
+      CheckedSizeProduct(NumRows(), block_size, "scalar dimension");
+      const Int block_area = CheckedSizeProduct(block_size, block_size, "block area");
+      CheckedSizeProduct(factor_storage_size_, block_area, "factor storage");
+      CheckedSizeProduct(max_lower_block_size_, block_area, "lower block workspace");
+      if (control_.algorithm == kLeftLookingLDL) {
+          CheckedSizeProduct(left_looking_workspace_size_, block_area, "left-looking workspace");
+          CheckedSizeProduct(left_looking_scaled_transpose_size_, block_area, "scaled transpose workspace");
+      }
+      else {
+          const Int degree = CheckedSizeProduct(max_degree_, block_size, "supernode degree");
+          CheckedSizeProduct(degree, degree, "Schur complement storage");
+      }
+  }
+
   std::unique_ptr<Factorization> ExpandSymbolicFactorizationToScalar(Int block_size, Buffer<Field>* factor_values = nullptr) const {
       BENCHMARK_SCOPED_TIMER_SECTION timer("ExpandSymbolicFactorizationToScalar");
-      if (block_size < 1 || lower_factor_->IndexBlockSize() != 1)
-          throw std::invalid_argument("Expected unscaled symbolic block structure");
+      CheckScalarExpansionSize(block_size);
+      const Int block_area = block_size * block_size;
 
       std::unique_ptr<Factorization> result = std::make_unique<Factorization>();
       result->control_  = control_;
@@ -772,7 +798,7 @@ class Factorization {
       }
 
       result->max_degree_ = max_degree_ * block_size;
-      result->max_lower_block_size_ = max_lower_block_size_ * (block_size * block_size);
+      result->max_lower_block_size_ = max_lower_block_size_ * block_area;
 
       const Int num_supernodes = ordering_.supernode_sizes.Size();
       {
@@ -810,8 +836,8 @@ class Factorization {
 
           // Left-looking-specific structures and workspace sizes
           if (control_.algorithm == kLeftLookingLDL) {
-              result->left_looking_workspace_size_        = left_looking_workspace_size_        * (block_size * block_size);
-              result->left_looking_scaled_transpose_size_ = left_looking_scaled_transpose_size_ * (block_size * block_size);
+              result->left_looking_workspace_size_        = left_looking_workspace_size_ * block_area;
+              result->left_looking_scaled_transpose_size_ = left_looking_scaled_transpose_size_ * block_area;
 
               // Note: we could upgrade this rather than recomputing it if
               // we add appropriate accessor methods to `LowerFactor`.
@@ -828,8 +854,8 @@ class Factorization {
       double flop_estimate = 0;
       for (Int supernode = 0; supernode < num_supernodes; ++supernode) {
           const ConstBlasMatrixView<Field> &lower_block = lower_factor_->blocks[supernode].ToConst();
-          const Int s = lower_block.width;  // supernode size
-          const Int d = lower_block.height; // degree
+          const double s = lower_block.width;  // supernode size
+          const double d = lower_block.height; // degree
           flop_estimate += s * s * s / 3.; // Factor diagonal block: s^3 / 3
           flop_estimate += s * s * d;      // Solve against diagonal block: s^2 d
           flop_estimate += d * d * s;      // Schur complement update outer products: d^2 s
@@ -912,20 +938,23 @@ public:
   Buffer<Int> supernode_member_to_index_;
 private:
 
+  // Padded diagonal and lower entries, including for a structure-only factor.
+  Int factor_storage_size_ = 0;
+
   // The largest degree of a supernode in the factorization.
-  Int max_degree_;
+  Int max_degree_ = 0;
 
   // The largest number of entries in any supernode's lower block.
-  Int max_lower_block_size_;
+  Int max_lower_block_size_ = 0;
 
   // The maximum workspace needed for a diagonal or subdiagonal update of a
   // block column of a supernode.
-  Int left_looking_workspace_size_;
+  Int left_looking_workspace_size_ = 0;
 
   // The maximum workspace needed for storing the scaled transpose of an
   // intersection of a block column with an ancestor supernode.
   // This is only nonzero for LDL^T and LDL^H factorizations.
-  Int left_looking_scaled_transpose_size_;
+  Int left_looking_scaled_transpose_size_ = 0;
 
 public:
   // The subdiagonal-block portion of the lower-triangular factor.
@@ -978,7 +1007,8 @@ private:
   template <class Matrix>
   void InitializeSymbolic(const Matrix& matrix, const SymmetricOrdering& ordering,
                           const Control<Field>& control,
-                          scalar_ldl::EliminationForestWorkspace* workspace);
+                          scalar_ldl::EliminationForestWorkspace* workspace,
+                          bool structure_only = false);
 
   template <class Matrix>
   void InitialFactorizationSetup(const Matrix& matrix,
@@ -1001,6 +1031,12 @@ private:
 #endif  // ifdef CATAMARI_OPENMP
 
 private:
+  bool structure_only_ = false;
+  void RequireNumericStorage() const {
+    if (structure_only_)
+      throw std::logic_error("Expand a structure-only factor before numerical use");
+  }
+
   template <class Matrix>
   void InitializeFactors(const Matrix& matrix,
                          const Buffer<Int>& supernode_degrees);
